@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Private band workspace</title>
+<meta name="claude:search" content="A private, password-protected workspace. A single dark screen asks for a password; once it is entered, the encrypted pages open in the browser. Like a locked shared folder.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#11141D;--card:#181C28;--line:#2A3040;--coral:#CE6A6A;--sage:#A4AD8C;--cream:#ECE6D8;--muted:#B9B4A8;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--navy)}
+body{margin:0;color:var(--cream);font:400 16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+#gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 18px}
+#gate form{width:min(380px,100%)}
+#gate h1{font:500 clamp(32px,8vw,44px)/1.05 Oswald,"Arial Narrow",sans-serif;color:var(--cream);margin:0 0 10px}
+#gate p{color:var(--muted);margin:0 0 22px}
+#gate label{display:block;font:400 15px/1.3 Oswald,sans-serif;color:var(--sage);margin-bottom:6px}
+#gate .row{display:flex;gap:8px}
+#pw{flex:1;font:16px system-ui,sans-serif;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--cream)}
+#pw:focus-visible,#go:focus-visible{outline:3px solid var(--sage);outline-offset:2px}
+#go{font:500 17px/1 Oswald,sans-serif;min-height:48px;padding:0 20px;border-radius:10px;border:0;background:var(--coral);color:var(--navy);cursor:pointer}
+#go[disabled]{opacity:.6;cursor:progress}
+#msg{min-height:1.6em;margin:12px 0 0;color:var(--muted)}
+#msg.bad{color:var(--coral)}
+</style>
+</head>
+<body>
+<main id="gate">
+<form id="f" autocomplete="off">
+<h1>Band only</h1>
+<p>You know the password.</p>
+<label for="pw">Password</label>
+<div class="row"><input id="pw" name="pw" type="password" autocomplete="current-password" required autofocus><button id="go" type="submit">Open</button></div>
+<p id="msg" role="status" aria-live="polite"></p>
+</form>
+</main>
+<script>
+{
+const SALT=Uint8Array.from(atob('6Gky662KXBeZhtkW4b0yDQ=='),c=>c.charCodeAt(0)),ITER=600000,APP={"p": ["p/a8e290dccae7a73f6083e467.bin"], "b": 28775, "m": "application/json", "r": 1};
+const SK='sps-unlock-'+'6Gky662KXBeZhtkW4b0yDQ=='.slice(0,8);
+const te=new TextEncoder(),$=id=>document.getElementById(id);
+const store={get(){try{return sessionStorage.getItem(SK)}catch(e){return null}},
+ set(v){try{sessionStorage.setItem(SK,v)}catch(e){}},del(){try{sessionStorage.removeItem(SK)}catch(e){}}};
+let KEY=null;
+const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
+async function derive(pw){
+ const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt:SALT,iterations:ITER,hash:'SHA-256'},base,{name:'AES-GCM',length:256},true,['decrypt']);
+}
+function unb64(t){
+ const out=new Uint8Array(Math.floor(t.length*3/4)-(t.endsWith('==')?2:t.endsWith('=')?1:0));let o=0;
+ for(let i=0;i<t.length;i+=1<<20){const s=atob(t.slice(i,i+(1<<20)));for(let j=0;j<s.length;j++)out[o++]=s.charCodeAt(j)}
+ return out;
+}
+async function getBytes(ref,onp){
+ const parts=[].concat(ref.p),bufs=[];let base=0;
+ for(const p of parts){
+  const r=await fetch(p,{cache:'no-cache'});
+  if(!r.ok)throw new Error('Could not fetch a file (HTTP '+r.status+')');
+  if(r.body&&onp){
+   const rd=r.body.getReader(),chunks=[];let got=0;
+   for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;onp(base+got,ref.b)}
+   const all=new Uint8Array(got);let o=0;for(const c of chunks){all.set(c,o);o+=c.length}
+   base+=got;
+   bufs.push(ref.r?all:unb64(new TextDecoder().decode(all).trim()));
+  }else bufs.push(ref.r?new Uint8Array(await r.arrayBuffer()):unb64((await r.text()).trim()));
+ }
+ let buf=bufs[0];
+ if(bufs.length>1){buf=new Uint8Array(bufs.reduce((a,b)=>a+b.length,0));let o=0;for(const b of bufs){buf.set(b,o);o+=b.length}}
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:buf.subarray(0,12)},KEY,buf.subarray(12));
+}
+const urls=new Map();
+let DLP=null;const dlCap=()=>DLP||(DLP=self.claude&&self.claude.use?Promise.resolve(self.claude.use('downloads')).catch(()=>null):null);dlCap();
+window.SPS={
+ bytes:getBytes,
+ async json(ref,onp){return JSON.parse(new TextDecoder().decode(await getBytes(ref,onp)))},
+ url(ref,onp){
+  const k=[].concat(ref.p)[0];
+  if(!urls.has(k)){const pr=getBytes(ref,onp).then(b=>URL.createObjectURL(new Blob([b],{type:ref.m})));urls.set(k,pr);pr.catch(()=>urls.delete(k))}
+  return urls.get(k);
+ },
+ async dataURL(ref){const b=new Uint8Array(await getBytes(ref));let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));return 'data:'+ref.m+';base64,'+btoa(s)},
+ lock(){store.del();location.reload()},
+ // Full-size download: raw encrypted parts in the artifact's asset store -> decrypted Blob.
+ async blob(dl,onp){
+  const bufs=[];let got=0;
+  for(const u of dl.u){
+   const r=await fetch(u);if(!r.ok)throw new Error('Could not fetch the file (HTTP '+r.status+')');
+   const rd=r.body.getReader();
+   for(;;){const{done,value}=await rd.read();if(done)break;bufs.push(value);got+=value.length;onp&&onp(got,dl.b)}
+  }
+  const buf=new Uint8Array(got);let o=0;for(const c of bufs){buf.set(c,o);o+=c.length}
+  return new Blob([await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.subarray(0,12)},KEY,buf.subarray(12))],{type:dl.m});
+ },
+ // Hand a file to the viewer: the platform's downloads capability, or a plain link elsewhere.
+ async save(filename,blob){
+  const P=dlCap(),d=P?await Promise.race([P,new Promise(r=>setTimeout(()=>r(null),15000))]):null;
+  if(d)return d.save({filename,data:blob});
+  // Phones: the share sheet (Save Video, Instagram…). Needs a fresh tap, so the caller retries on NotAllowedError.
+  const file=typeof File==='function'?new File([blob],filename,{type:blob.type}):null;
+  if(file&&navigator.canShare&&/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)&&navigator.canShare({files:[file]})){
+   await navigator.share({files:[file]});return{status:'saved'};
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.append(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000);return{status:'saved'};
+ }
+};
+function open(app){
+ const st=document.createElement('style');st.textContent=app.css;document.head.append(st);
+ document.body.innerHTML=app.html;window.SPS_APP=app.data;
+ const sc=document.createElement('script');sc.textContent=app.js;document.body.append(sc);
+}
+async function tryStored(){
+ const raw=store.get();if(!raw)return false;
+ try{KEY=await crypto.subtle.importKey('raw',Uint8Array.from(atob(raw),c=>c.charCodeAt(0)),'AES-GCM',false,['decrypt']);open(await SPS.json(APP));return true}
+ catch(e){store.del();KEY=null;return false}
+}
+$('f').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const pw=$('pw').value;if(!pw)return;
+ $('go').disabled=true;$('msg').className='';$('msg').textContent='Opening…';
+ try{KEY=await derive(pw)}catch(err){$('msg').className='bad';$('msg').textContent='This browser can’t open it. Try Safari or Chrome.';$('go').disabled=false;return}
+ let app;
+ try{app=await SPS.json(APP)}catch(err){
+  KEY=null;$('go').disabled=false;$('msg').className='bad';
+  $('msg').textContent=/HTTP/.test(err.message)?err.message:'Nope. Try again.';$('pw').select();return;
+ }
+ try{store.set(b64(await crypto.subtle.exportKey('raw',KEY)))}catch(err){}
+ open(app);
+});
+tryStored().then(ok=>{if(!ok)$('pw').focus()});
+}
+</script>
+</body>
+</html>
